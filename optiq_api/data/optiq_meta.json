@@ -1,0 +1,36 @@
+{
+ "features": [
+  "lag_28",
+  "lag_35",
+  "lag_42",
+  "roll_mean_7",
+  "roll_mean_28",
+  "roll_std_7",
+  "roll_std_28",
+  "sell_price",
+  "price_change_1w",
+  "price_ratio_28",
+  "wday",
+  "month",
+  "dayofmonth",
+  "weekofyear",
+  "is_weekend",
+  "snap",
+  "is_event",
+  "event_type_1_code",
+  "dept_code",
+  "item_code"
+ ],
+ "horizon": 28,
+ "lags": [
+  28,
+  35,
+  42
+ ],
+ "roll_windows": [
+  7,
+  28
+ ],
+ "xgboost_version": "2.1.4",
+ "model_sha256": "c12fd717ab2b994248cae53f4e06f3c2669ce75f4b21ceb2990c766c7225538a"
+}

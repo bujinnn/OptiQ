@@ -1,0 +1,7 @@
+model,split,MAE,RMSE,WAPE_%
+SeasonalNaive,valid,6.067,9.05,55.27
+SeasonalNaive,test,5.538,8.109,46.52
+XGBoost,valid,4.69,6.974,42.73
+XGBoost,test,4.874,7.182,40.95
+RandomForest,valid,4.804,6.991,43.76
+RandomForest,test,4.922,7.229,41.35

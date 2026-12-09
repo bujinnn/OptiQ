@@ -1,0 +1,24 @@
+# Нууц түлхүүр
+.env
+*.env
+!.env.example
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Node
+node_modules/
+dist/
+
+# Editor
+.vscode/
+.idea/
+
+# M5 анхны том өгөгдөл (Kaggle-аас татна, GitHub руу хийхгүй)
+raw_data/
+sales_train_*.csv
+sell_prices.csv
+sample_submission.csv
