@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { LineChart, Line, XAxis, YAxis, Tooltip, Legend, CartesianGrid, ReferenceArea, ResponsiveContainer } from "recharts";
+import { ComposedChart, Area, Line, XAxis, YAxis, Tooltip, Legend, CartesianGrid, ReferenceArea, ResponsiveContainer } from "recharts";
 import { getItems, getForecast, getModelInfo, postOrder, getOverview, putStock, receiveOrder, nextDay, resetDemo } from "./api.js";
 import Overview from "./Overview.jsx";
 
@@ -104,10 +104,6 @@ export default function App() {
   const ex = ai?.explanation;
   return (
     <div className="app">
-      <header>
-        <h1>Opti<span>Q</span></h1>
-        <p>Дэлгүүрийн борлуулалтын түүхээс ирээдүйн эрэлтийг таамаглаж, хэдэн ширхэг бараа захиалахыг хэлж өгнө</p>
-      </header>
 
       {ov && (
         <div className="demobar">
@@ -199,16 +195,22 @@ export default function App() {
             <h2>Борлуулалт ба ирэх 28 хоногийн таамаглал</h2>
             <div className="chart">
               <ResponsiveContainer width="100%" height="100%">
-                <LineChart data={chartData} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="var(--line)" />
-                  <XAxis dataKey="date" tickFormatter={short} minTickGap={24} stroke="var(--muted)" fontSize={12} />
-                  <YAxis stroke="var(--muted)" fontSize={12} />
-                  <Tooltip />
-                  <Legend />
-                  {leadRange && <ReferenceArea x1={leadRange[0]} x2={leadRange[1]} fill="var(--accent)" fillOpacity={0.15} label={{ value: "Хүлээх хугацаа", fontSize: 11, fill: "var(--muted)" }} />}
-                  <Line type="monotone" dataKey="sales" name="Бодит борлуулалт" stroke="var(--ink)" dot={false} strokeWidth={2} connectNulls />
-                  <Line type="monotone" dataKey="pred" name="Таамаглал" stroke="var(--accent)" strokeDasharray="5 4" dot={false} strokeWidth={2} connectNulls />
-                </LineChart>
+                <ComposedChart data={chartData} margin={{ top: 8, right: 8, left: -12, bottom: 0 }}>
+                  <defs>
+                    <linearGradient id="gp" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" style={{ stopColor: "var(--c-pred)", stopOpacity: 0.28 }} />
+                      <stop offset="100%" style={{ stopColor: "var(--c-pred)", stopOpacity: 0 }} />
+                    </linearGradient>
+                  </defs>
+                  <CartesianGrid vertical={false} stroke="var(--grid)" />
+                  <XAxis dataKey="date" tickFormatter={short} minTickGap={32} tickLine={false} axisLine={false} tickMargin={8} stroke="var(--muted)" fontSize={12} />
+                  <YAxis tickLine={false} axisLine={false} stroke="var(--muted)" fontSize={12} />
+                  <Tooltip contentStyle={{ background: "var(--card)", border: "1px solid var(--line)", borderRadius: 10, fontSize: 13, boxShadow: "var(--shadow)" }} labelStyle={{ color: "var(--muted)" }} />
+                  <Legend iconType="circle" iconSize={8} wrapperStyle={{ fontSize: 12, color: "var(--muted)" }} />
+                  {leadRange && <ReferenceArea x1={leadRange[0]} x2={leadRange[1]} fill="var(--c-pred)" fillOpacity={0.1} label={{ value: "Хүлээх хугацаа", fontSize: 11, fill: "var(--muted)" }} />}
+                  <Area type="monotone" dataKey="pred" name="Таамаглал" stroke="var(--c-pred)" strokeWidth={2} fill="url(#gp)" dot={false} connectNulls />
+                  <Line type="monotone" dataKey="sales" name="Бодит борлуулалт" stroke="var(--c-sales)" strokeWidth={2} dot={false} connectNulls />
+                </ComposedChart>
               </ResponsiveContainer>
             </div>
             {fc?.calendar_events?.length > 0 && <p className="events">Ирэх баяр: {fc.calendar_events.map((e) => `${short(e.date)} ${e.name}`).join(" · ")}</p>}

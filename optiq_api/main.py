@@ -17,7 +17,7 @@ from dotenv import load_dotenv
 load_dotenv()  # .env файлаас GEMINI_API_KEY, SUPABASE_* уншина (бусад import-оос өмнө)
 
 import pandas as pd
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, Header, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
@@ -25,6 +25,7 @@ from optiq_engine import load_engine, recommend_order, calendar_context, LAST_TR
 from explainer import (build_llm_payload, explain_with_gemini, fallback_explanation,
                        verify_numbers, GEMINI_MODEL)
 from inventory import Store
+from auth import UserStore, make_token, read_token, check_pw, public
 from names import friendly_name
 
 DATA = Path(os.getenv("OPTIQ_DATA_DIR", Path(__file__).parent / "data"))
@@ -42,11 +43,25 @@ def _seed():
             for i, x in enumerate(state["items"])}
 
 
-def _load_inventory():
-    items, sim = state["store"].load()
-    inv = _seed()
-    inv.update({k: v for k, v in items.items() if k in inv})
-    state["inv"], state["sim_day"] = inv, min(int(sim), MAX_SIM_DAY)
+def current_user(authorization: Optional[str] = Header(None)):
+    tok = authorization[7:] if authorization and authorization.startswith("Bearer ") else ""
+    d = read_token(tok)
+    u = state["users"].find(d["email"]) if d else None
+    if not u or u["id"] != d["uid"]:
+        raise HTTPException(401, "Нэвтрэх шаардлагатай")
+    return u
+
+
+def ctx_of(user):
+    """Менежер бүрт өөрийн нөөцийн бүртгэл, өөрийн демо өдөр."""
+    c = state["ctx"].get(user["id"])
+    if c is None:
+        store = Store(DATA, user["id"])
+        items, sim = store.load()
+        inv = _seed()
+        inv.update({k: v for k, v in items.items() if k in inv})
+        c = state["ctx"][user["id"]] = {"store": store, "inv": inv, "sim_day": min(int(sim), MAX_SIM_DAY)}
+    return c
 
 
 @asynccontextmanager
@@ -76,8 +91,8 @@ async def lifespan(app: FastAPI):
     state["calendar"] = calendar_context(eng)
     state["fc_by_item"] = {i: g.sort_values("date")["pred"].tolist() for i, g in fc.groupby("item_id")}
     state["engine"] = eng
-    state["store"] = Store(DATA / "inventory_local.json")
-    _load_inventory()
+    state["users"] = UserStore(DATA / "users_local.json")
+    state["ctx"] = {}
     yield
     state.clear()
 
@@ -91,17 +106,17 @@ def _check_item(item_id: str):
         raise HTTPException(404, f"Бараа олдсонгүй: {item_id}")
 
 
-def _meta():
+def _meta(c):
     dates = state["calendar"]["dates"]
-    return {"storage": state["store"].mode, "sim_day": state["sim_day"], "max_sim_day": MAX_SIM_DAY,
-            "today": dates[state["sim_day"]], "max_lead_time": 28 - state["sim_day"]}
+    return {"storage": c["store"].mode, "sim_day": c["sim_day"], "max_sim_day": MAX_SIM_DAY,
+            "today": dates[c["sim_day"]], "max_lead_time": 28 - c["sim_day"]}
 
 
-def _persist(items):
+def _persist(c, items):
     try:
-        state["store"].save(items, state["sim_day"])
+        c["store"].save(items, c["sim_day"])
     except Exception as e:
-        raise HTTPException(502, f"Нөөцийн бүртгэл хадгалж чадсангүй ({state['store'].mode}): {e}")
+        raise HTTPException(502, f"Нөөцийн бүртгэл хадгалж чадсангүй ({c['store'].mode}): {e}")
 
 
 # ----------------------------------------------------------------------
@@ -109,11 +124,11 @@ def _persist(items):
 def health():
     return {"status": "ok", "items": len(state["items"]), "gemini_model": GEMINI_MODEL,
             "gemini_key_set": bool(os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")),
-            "storage": state["store"].mode}
+            "storage": "supabase" if state["users"].remote else "local"}
 
 
 @app.get("/model-info")
-def model_info():
+def model_info(user=Depends(current_user)):
     p = DATA / "model_comparison.csv"
     if not p.exists():
         return {"models": []}
@@ -122,12 +137,12 @@ def model_info():
 
 
 @app.get("/items")
-def list_items():
+def list_items(user=Depends(current_user)):
     return state["items"]
 
 
 @app.get("/forecast/{item_id}")
-def get_forecast(item_id: str, history_days: int = Query(56, ge=7, le=365)):
+def get_forecast(item_id: str, history_days: int = Query(56, ge=7, le=365), user=Depends(current_user)):
     _check_item(item_id)
     eng = state["engine"]
     h = eng["hist"][eng["hist"].item_id == item_id].tail(history_days)
@@ -141,6 +156,41 @@ def get_forecast(item_id: str, history_days: int = Query(56, ge=7, le=365)):
     }
 
 
+# ---------------- Бүртгэл / нэвтрэлт ----------------
+class RegisterBody(BaseModel):
+    name: str = Field(min_length=2, max_length=60)
+    store_name: str = Field(min_length=2, max_length=80)
+    email: str = Field(pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+    password: str = Field(min_length=6, max_length=100)
+
+
+class LoginBody(BaseModel):
+    email: str
+    password: str
+
+
+@app.post("/auth/register")
+def register(b: RegisterBody):
+    email = b.email.strip().lower()
+    if state["users"].find(email):
+        raise HTTPException(409, "Энэ и-мэйл аль хэдийн бүртгэгдсэн байна")
+    u = state["users"].create(b.name.strip(), b.store_name.strip(), email, b.password)
+    return {"token": make_token(u), "user": public(u)}
+
+
+@app.post("/auth/login")
+def login(b: LoginBody):
+    u = state["users"].find(b.email.strip().lower())
+    if not u or not check_pw(b.password, u["pw_hash"]):
+        raise HTTPException(401, "И-мэйл эсвэл нууц үг буруу байна")
+    return {"token": make_token(u), "user": public(u)}
+
+
+@app.get("/auth/me")
+def me(user=Depends(current_user)):
+    return public(user)
+
+
 # ---------------- Нөөцийн бүртгэл ----------------
 class StockBody(BaseModel):
     stock: int = Field(ge=0)
@@ -152,17 +202,18 @@ class ReceiveBody(BaseModel):
 
 
 @app.get("/inventory/meta")
-def inventory_meta():
-    return _meta()
+def inventory_meta(user=Depends(current_user)):
+    return _meta(ctx_of(user))
 
 
 @app.get("/overview")
-def overview():
+def overview(user=Depends(current_user)):
     """Бүх барааны төлөв: аль нь яаралтай / захиалах / хангалттай."""
-    eng, off = state["engine"], state["sim_day"]
+    c = ctx_of(user)
+    eng, off = state["engine"], c["sim_day"]
     rows = []
     for it in state["items"]:
-        inv = state["inv"][it["item_id"]]
+        inv = c["inv"][it["item_id"]]
         lead = min(inv["lead_time"], 28 - off)
         r = recommend_order(eng, it["item_id"], inv["stock"], lead, z=Z_TABLE[0.95], offset=off)
         daily = r["daily_forecast_next28"]
@@ -175,49 +226,52 @@ def overview():
     rank = {"urgent": 0, "order": 1, "ok": 2}
     rows.sort(key=lambda x: (rank[x["status"]], x["days_of_cover"]))
     counts = {s: sum(1 for x in rows if x["status"] == s) for s in rank}
-    return {"meta": _meta(), "counts": counts, "rows": rows}
+    return {"meta": _meta(c), "counts": counts, "rows": rows}
 
 
 @app.put("/inventory/{item_id}")
-def set_stock(item_id: str, body: StockBody):
+def set_stock(item_id: str, body: StockBody, user=Depends(current_user)):
     _check_item(item_id)
-    inv = state["inv"][item_id]
+    c = ctx_of(user)
+    inv = c["inv"][item_id]
     inv["stock"] = body.stock
     if body.lead_time:
         inv["lead_time"] = body.lead_time
-    _persist({item_id: inv})
+    _persist(c, {item_id: inv})
     return {"item_id": item_id, **inv}
 
 
 @app.post("/inventory/{item_id}/receive")
-def receive_order(item_id: str, body: ReceiveBody):
+def receive_order(item_id: str, body: ReceiveBody, user=Depends(current_user)):
     """Баталгаажуулсан захиалга ирэхэд үлдэгдэлд нэмнэ."""
     _check_item(item_id)
-    inv = state["inv"][item_id]
+    c = ctx_of(user)
+    inv = c["inv"][item_id]
     inv["stock"] += body.quantity
-    _persist({item_id: inv})
+    _persist(c, {item_id: inv})
     return {"item_id": item_id, **inv}
 
 
 @app.post("/inventory/next-day")
-def next_day():
+def next_day(user=Depends(current_user)):
     """Демо: нэг өдөр өнгөрүүлнэ. Бараа бүрийн үлдэгдлээс тэр өдрийн таамагласан борлуулалтыг хасна."""
-    if state["sim_day"] >= MAX_SIM_DAY:
+    c = ctx_of(user)
+    if c["sim_day"] >= MAX_SIM_DAY:
         raise HTTPException(400, f"Демо {MAX_SIM_DAY} өдрөөс хэтрэхгүй. 'Дахин эхлүүлэх' дарна уу.")
-    d = state["sim_day"]
-    for i, inv in state["inv"].items():
+    d = c["sim_day"]
+    for i, inv in c["inv"].items():
         inv["stock"] = max(0, inv["stock"] - round(state["fc_by_item"][i][d]))
-    state["sim_day"] += 1
-    _persist(state["inv"])
-    return _meta()
+    c["sim_day"] += 1
+    _persist(c, c["inv"])
+    return _meta(c)
 
 
 @app.post("/inventory/reset")
-def reset_inventory():
-    state["inv"] = _seed()
-    state["sim_day"] = 0
-    _persist(state["inv"])
-    return _meta()
+def reset_inventory(user=Depends(current_user)):
+    c = ctx_of(user)
+    c["inv"], c["sim_day"] = _seed(), 0
+    _persist(c, c["inv"])
+    return _meta(c)
 
 
 # ---------------- Захиалгын тооцоо ----------------
@@ -230,9 +284,9 @@ class OrderRequest(BaseModel):
 
 
 @app.post("/order")
-def order(req: OrderRequest):
+def order(req: OrderRequest, user=Depends(current_user)):
     _check_item(req.item_id)
-    eng, off = state["engine"], state["sim_day"]
+    eng, off = state["engine"], ctx_of(user)["sim_day"]
     try:
         result = recommend_order(eng, req.item_id, req.current_stock, req.lead_time,
                                  z=Z_TABLE[req.service_level], offset=off)

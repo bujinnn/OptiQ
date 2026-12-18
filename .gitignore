@@ -22,3 +22,8 @@ raw_data/
 sales_train_*.csv
 sell_prices.csv
 sample_submission.csv
+
+# Локал хэрэглэгч, нөөцийн бүртгэл
+users_local.json
+inventory_*.json
+eval_results.csv
