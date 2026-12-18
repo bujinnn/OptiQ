@@ -52,7 +52,7 @@ def volatility_label(rmse, avg_daily_forecast):
     return "бага" if r < 0.45 else ("дунд" if r < 0.6 else "өндөр")
 
 
-def build_llm_payload(order, hist_item, calendar_ctx):
+def build_llm_payload(order, hist_item, calendar_ctx, offset=0):
     """order = recommend_order() үр дүн; hist_item = тухайн барааны түүх DataFrame."""
     daily = order["daily_forecast_next28"]
     lt = order["lead_time_days"]
@@ -65,7 +65,7 @@ def build_llm_payload(order, hist_item, calendar_ctx):
 
     ev = calendar_ctx["events"]
     snap = calendar_ctx["snap_dates"]
-    first_dates = set(calendar_ctx["dates"][:lt])
+    first_dates = set(calendar_ctx["dates"][offset:offset + lt])
     return {
         "item_id": order["item_id"],
         "service_level_pct": round({1.28: 90, 1.65: 95, 2.33: 99}.get(order["service_level_z"], 95)),
@@ -99,7 +99,7 @@ def build_llm_payload(order, hist_item, calendar_ctx):
             "snap_days_in_lead_time": len([d for d in snap if d in first_dates]),
             "snap_days_next_28d": len(snap),
         },
-        "horizon_days": 28,
+        "horizon_days": len(daily),
     }
 
 

@@ -147,14 +147,12 @@ def load_engine(clean_csv=CLEAN_CSV, calendar_csv=CALENDAR_CSV, prices_csv=PRICE
 # ======================================================================
 # 4. Захиалгын тооцоолол
 # ======================================================================
-def recommend_order(engine, item_id, current_stock, lead_time, z=1.65):
+def recommend_order(engine, item_id, current_stock, lead_time, z=1.65, offset=0):
     """
     Нийлүүлэлтийн хугацааны эрэлт = эхний `lead_time` өдрийн таамаглалын нийлбэр
     Аюулгүйн нөөц              = z * RMSE * sqrt(lead_time)     (z=1.65 -> 95% үйлчилгээний түвшин)
     Захиалах хэмжээ            = max(0, эрэлт + аюулгүйн нөөц - одоогийн үлдэгдэл)
     """
-    if not (1 <= lead_time <= HORIZON):
-        raise ValueError(f"lead_time 1-{HORIZON} хооронд байх ёстой")
     if current_stock < 0:
         raise ValueError("current_stock сөрөг байж болохгүй")
     f = engine["forecast"]
@@ -162,7 +160,10 @@ def recommend_order(engine, item_id, current_stock, lead_time, z=1.65):
     if f.empty:
         raise KeyError(f"{item_id} бараа олдсонгүй")
 
+    f = f.iloc[offset:]                                # демо: offset өдөр өнгөрсөн бол таамаглал түүнээс эхэлнэ
     daily = f["pred"].tolist()
+    if not (1 <= lead_time <= len(daily)):
+        raise ValueError(f"lead_time 1-{len(daily)} хооронд байх ёстой")
     lead_demand = float(sum(daily[:lead_time]))
     rmse = float(engine["item_rmse"][item_id])
     safety = float(z * rmse * math.sqrt(lead_time))
@@ -188,6 +189,17 @@ def recommend_order(engine, item_id, current_stock, lead_time, z=1.65):
         "last_4_weeks_sales": weekly,                  # хуучнаас шинэ рүү
         "forecast_start": str(f.date.min().date()),
         "forecast_end": str(f.date.max().date()),
+    }
+
+
+def calendar_context(eng):
+    """Ирэх 28 хоногийн огноо, баяр, SNAP өдрүүд (бүх бараанд адил)."""
+    one = eng["full"][eng["full"].d_num > LAST_TRAIN_D].drop_duplicates("d_num").sort_values("d_num")
+    return {
+        "dates": [str(d.date()) for d in one["date"]],
+        "events": [{"date": str(r.date.date()), "name": r.event_name_1, "type": r.event_type_1}
+                   for r in one.itertuples() if r.event_name_1 != "None"],
+        "snap_dates": [str(r.date.date()) for r in one.itertuples() if r.snap == 1],
     }
 
 
