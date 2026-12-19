@@ -12,6 +12,11 @@ from pathlib import Path
 
 import httpx
 
+
+def _env(name):
+    """Орчны хувьсагчийн хоосон зай, хашилтыг цэвэрлэнэ (хуулахдаа төгсгөлд орсон зай HTTP header-ийг эвддэг)."""
+    return (os.getenv(name) or "").strip().strip('"').strip("'")
+
 SECRET = (os.getenv("AUTH_SECRET") or "dev-only-change-me").encode()
 TTL = 7 * 24 * 3600
 
@@ -51,13 +56,15 @@ def public(u):
 
 class UserStore:
     def __init__(self, local_path):
-        self.url = (os.getenv("SUPABASE_URL") or "").rstrip("/")
-        self.key = os.getenv("SUPABASE_KEY") or ""
+        self.url = _env("SUPABASE_URL").rstrip("/")
+        self.key = _env("SUPABASE_KEY")
         self.remote = bool(self.url and self.key)
         self.path = Path(local_path)
         self.cache = {}
 
     def _h(self):
+        if self.key.startswith("sb_publishable_") or self.key.startswith("sb_anon"):
+            raise RuntimeError("SUPABASE_KEY нь нийтийн (publishable/anon) түлхүүр байна. Supabase → Settings → API Keys дахь SECRET түлхүүр (sb_secret_... эсвэл service_role) хэрэгтэй.")
         return {"apikey": self.key, "Authorization": f"Bearer {self.key}", "Content-Type": "application/json"}
 
     def find(self, email):

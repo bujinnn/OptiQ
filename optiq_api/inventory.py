@@ -5,18 +5,25 @@ from pathlib import Path
 
 import httpx
 
+
+def _env(name):
+    """Орчны хувьсагчийн хоосон зай, хашилтыг цэвэрлэнэ (хуулахдаа төгсгөлд орсон зай HTTP header-ийг эвддэг)."""
+    return (os.getenv(name) or "").strip().strip('"').strip("'")
+
 META = "__meta__"   # Supabase-д sim_day-г энэ мөрт (stock талбарт) хадгална
 
 
 class Store:
     def __init__(self, local_dir, ns="default"):
         self.ns = ns
-        self.url = (os.getenv("SUPABASE_URL") or "").rstrip("/")
-        self.key = os.getenv("SUPABASE_KEY") or ""
+        self.url = _env("SUPABASE_URL").rstrip("/")
+        self.key = _env("SUPABASE_KEY")
         self.mode = "supabase" if self.url and self.key else "local"
         self.path = Path(local_dir) / f"inventory_{ns}.json"
 
     def _h(self):
+        if self.key.startswith("sb_publishable_") or self.key.startswith("sb_anon"):
+            raise RuntimeError("SUPABASE_KEY нь нийтийн (publishable/anon) түлхүүр байна. Supabase → Settings → API Keys дахь SECRET түлхүүр (sb_secret_... эсвэл service_role) хэрэгтэй.")
         return {"apikey": self.key, "Authorization": f"Bearer {self.key}", "Content-Type": "application/json",
                 "Prefer": "resolution=merge-duplicates"}
 
