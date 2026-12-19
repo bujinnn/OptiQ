@@ -46,7 +46,10 @@ def _seed():
 def current_user(authorization: Optional[str] = Header(None)):
     tok = authorization[7:] if authorization and authorization.startswith("Bearer ") else ""
     d = read_token(tok)
-    u = state["users"].find(d["email"]) if d else None
+    try:
+        u = state["users"].find(d["email"]) if d else None
+    except Exception as e:
+        raise _db_error(e)
     if not u or u["id"] != d["uid"]:
         raise HTTPException(401, "Нэвтрэх шаардлагатай")
     return u
@@ -98,7 +101,9 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="OptiQ API", version="2.0", lifespan=lifespan)
-app.add_middleware(CORSMiddleware, allow_origins=ALLOWED_ORIGINS, allow_methods=["*"], allow_headers=["*"])
+# Vercel deploy бүр өөрийн хаягтай (opti-xxxx-optiq3.vercel.app). Тэдгээрийг regex-ээр зөвшөөрч болно.
+app.add_middleware(CORSMiddleware, allow_origins=ALLOWED_ORIGINS, allow_origin_regex=os.getenv("CORS_ORIGIN_REGEX") or None,
+                   allow_methods=["*"], allow_headers=["*"])
 
 
 def _check_item(item_id: str):
@@ -169,18 +174,33 @@ class LoginBody(BaseModel):
     password: str
 
 
+def _db_error(e):
+    """Өгөгдлийн сангийн алдааг ойлгомжтой болгож, CORS толгойтой хамт (500 биш) буцаана."""
+    r = getattr(e, "response", None)
+    detail = (r.text[:200] if r is not None else str(e)[:200])
+    return HTTPException(502, f"Өгөгдлийн сангийн алдаа ({type(e).__name__}): {detail}")
+
+
 @app.post("/auth/register")
 def register(b: RegisterBody):
     email = b.email.strip().lower()
-    if state["users"].find(email):
-        raise HTTPException(409, "Энэ и-мэйл аль хэдийн бүртгэгдсэн байна")
-    u = state["users"].create(b.name.strip(), b.store_name.strip(), email, b.password)
+    try:
+        if state["users"].find(email):
+            raise HTTPException(409, "Энэ и-мэйл аль хэдийн бүртгэгдсэн байна")
+        u = state["users"].create(b.name.strip(), b.store_name.strip(), email, b.password)
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise _db_error(e)
     return {"token": make_token(u), "user": public(u)}
 
 
 @app.post("/auth/login")
 def login(b: LoginBody):
-    u = state["users"].find(b.email.strip().lower())
+    try:
+        u = state["users"].find(b.email.strip().lower())
+    except Exception as e:
+        raise _db_error(e)
     if not u or not check_pw(b.password, u["pw_hash"]):
         raise HTTPException(401, "И-мэйл эсвэл нууц үг буруу байна")
     return {"token": make_token(u), "user": public(u)}
