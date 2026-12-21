@@ -1,6 +1,9 @@
 import { useEffect, useState } from "react";
 import App from "./App.jsx";
 import Auth from "./Auth.jsx";
+import Landing from "./Landing.jsx";
+import Home from "./Home.jsx";
+import { Brand } from "./Logo.jsx";
 import { getMe, hasToken, onUnauthorized, setToken } from "./api.js";
 
 function ThemeToggle({ theme, setTheme }) {
@@ -20,6 +23,11 @@ export default function Root() {
   const [theme, setTheme] = useState(document.documentElement.dataset.theme || "light");
   const [user, setUser] = useState(null);
   const [ready, setReady] = useState(!hasToken());
+  const [view, setView] = useState("landing");
+  const [pre, setPre] = useState("");
+  const [page, setPage] = useState("home");
+  const goPage = (p) => { setPage(p); window.scrollTo(0, 0); };
+  const go = (v, email = "") => { setView(v); setPre(email); };
 
   useEffect(() => {
     onUnauthorized(() => { setToken(""); setUser(null); });
@@ -30,13 +38,18 @@ export default function Root() {
     localStorage.setItem("optiq_theme", theme);
   }, [theme]);
 
-  const logout = () => { setToken(""); setUser(null); };
+  const logout = () => { setToken(""); setUser(null); setView("landing"); setPage("home"); };
   if (!ready) return <div className="splash">OptiQ…</div>;
+  if (!user) return view === "landing" ? <Landing go={go} /> : <Auth mode={view} setMode={setView} email0={pre} onAuth={setUser} onBack={() => setView("landing")} />;
 
   return (
     <>
       <div className="topbar">
-        <div className="brand">Opti<span>Q</span></div>
+        <div className="brand"><Brand size={28} /></div>
+        <nav className="top-tabs">
+          <button className={page === "home" ? "on" : ""} onClick={() => goPage("home")}>Нүүр</button>
+          <button className={page === "dash" ? "on" : ""} onClick={() => goPage("dash")}>Самбар</button>
+        </nav>
         <div className="spacer" />
         {user && <span className="store-chip">{user.store_name}</span>}
         <ThemeToggle theme={theme} setTheme={setTheme} />
@@ -48,7 +61,8 @@ export default function Root() {
           </div>
         )}
       </div>
-      {user ? <App key={user.id} /> : <Auth onAuth={setUser} />}
+      <div hidden={page !== "home"}><Home user={user} open={() => goPage("dash")} /></div>
+      <div hidden={page !== "dash"}><App key={user.id} /></div>
     </>
   );
 }
